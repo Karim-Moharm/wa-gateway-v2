@@ -30,6 +30,8 @@ const PORT = process.env.PORT || 3002;
 const API_KEY = process.env.API_KEY || 'change-this-shared-secret'; // master key: unrestricted, any session_id
 const AUTH_DIR = path.join(__dirname, '.baileys_auth');
 
+const autoreply = require('./autoreply');
+
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'silent' });
 
 // Per-client scoped keys, e.g. in .env:
@@ -339,6 +341,20 @@ async function startSession(sessionId, startedByHuman) {
     s.sock = sock;
 
     sock.ev.on('creds.update', saveCreds);
+
+    // Inbound auto-reply (autoreply.js): off unless AUTOREPLY_ENABLED=true and
+    // this session matches AUTOREPLY_SESSIONS.
+    if (autoreply.isEnabledFor(sessionId)) {
+        sock.ev.on('messages.upsert', (upsert) => {
+            autoreply.handleUpsert({
+                sessionId,
+                sock,
+                upsert,
+                rememberSent: (sent) => rememberSent(sessionId, sent),
+                wasSentByGateway: (messageId) => !!sentMessages.get(`${sessionId}:${messageId}`),
+            }).catch((err) => console.error(`[${sessionId}] autoreply failed:`, err.message));
+        });
+    }
 
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update;

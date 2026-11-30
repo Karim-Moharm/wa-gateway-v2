@@ -4,3 +4,5 @@ node_modules/
 provisioned-keys.json
 provisioned-keys.json.tmp
 npm-debug.log*
+autoreply-state.json
+autoreply-state.json.tmp
