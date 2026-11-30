@@ -45,6 +45,7 @@ const BLOCK_WORDS = String(process.env.AUTOREPLY_BLOCK_WORDS || 'بنت الـ,�
     .map((word) => word.trim())
     .filter(Boolean);
 const LEAD_WEBHOOK_URL = process.env.LEAD_WEBHOOK_URL || '';
+const LEAD_WEBHOOK_TOKEN = process.env.LEAD_WEBHOOK_TOKEN || '';
 const LEAD_NOTIFY_PHONE = String(process.env.LEAD_NOTIFY_PHONE || '').replace(/\D/g, '');
 
 const GREETING =
@@ -158,7 +159,10 @@ async function notifyLead(sessionId, sock, phone, text, rememberSent) {
         try {
             const res = await fetch(LEAD_WEBHOOK_URL, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(LEAD_WEBHOOK_TOKEN ? { 'X-Lead-Token': LEAD_WEBHOOK_TOKEN } : {}),
+                },
                 body: JSON.stringify(lead),
             });
             console.log(`[autoreply] lead webhook for ${phone}: HTTP ${res.status}`);
