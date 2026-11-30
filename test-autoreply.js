@@ -82,6 +82,26 @@ async function main() {
     await sleep(2000);
     assert.strictEqual(sent.length, 2, `nothing more should be sent, got ${sent.length}`);
 
+    // An insult gets no greeting at all.
+    counter = 0;
+    const abusive = inbound('انتوا شركة بنت الـكلب');
+    abusive.key.remoteJid = '201999999999@s.whatsapp.net';
+    await deliver(abusive);
+    await sleep(500);
+    assert.strictEqual(sent.length, 2, 'an abusive first message must get no reply');
+
+    // A greeted contact who answers without a phone number gets no closing.
+    const asking = (text) => {
+        const msg = inbound(text);
+        msg.key.remoteJid = '201888888888@s.whatsapp.net';
+        return msg;
+    };
+    await deliver(asking('السلام عليكم'));
+    assert.strictEqual(greetings(), 2, 'a normal new contact is greeted');
+    await deliver(asking('بكام البرنامج؟'));
+    await sleep(Number(process.env.AUTOREPLY_ANSWER_WINDOW_SECONDS) * 1000 + 3000);
+    assert.strictEqual(closings(), 1, 'a reply with no phone number must not close the flow');
+
     console.log('autoreply: all checks passed');
 }
 

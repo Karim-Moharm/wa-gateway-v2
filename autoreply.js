@@ -40,6 +40,10 @@ const PROFILE_URL = process.env.AUTOREPLY_PROFILE_URL || 'https://www.softwareho
 const GREET_COOLDOWN_MS = Number(process.env.AUTOREPLY_GREET_COOLDOWN_DAYS || 90) * 24 * 60 * 60 * 1000;
 const ANSWER_WINDOW_MS = Number(process.env.AUTOREPLY_ANSWER_WINDOW_SECONDS || 15) * 1000;
 const HUMAN_PAUSE_MS = Number(process.env.HUMAN_PAUSE_HOURS || 24) * 60 * 60 * 1000;
+const BLOCK_WORDS = String(process.env.AUTOREPLY_BLOCK_WORDS || 'بنت الـ,يا ابن,كلب,حقير,قذر,زفت,خول,متناك,شرموط,عرص,وسخ,fuck,shit,bitch')
+    .split(',')
+    .map((word) => word.trim())
+    .filter(Boolean);
 const LEAD_WEBHOOK_URL = process.env.LEAD_WEBHOOK_URL || '';
 const LEAD_NOTIFY_PHONE = String(process.env.LEAD_NOTIFY_PHONE || '').replace(/\D/g, '');
 
@@ -104,6 +108,19 @@ function extractText(message) {
 
 function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
+}
+
+function isAbusive(text) {
+    const flat = text.toLowerCase();
+    return BLOCK_WORDS.some((word) => flat.includes(word.toLowerCase()));
+}
+
+// We asked for a phone number, so an answer without one is not an answer.
+function hasPhone(text) {
+    return /(?:\+?20)?1[0-9]{8,9}/.test(text.replace(/[\s\-().٠-٩]/g, (char) => {
+        const arabicIndic = char.charCodeAt(0) - 0x0660;
+        return arabicIndic >= 0 && arabicIndic <= 9 ? String(arabicIndic) : '';
+    }));
 }
 
 // When the customer sent it, in milliseconds. Baileys gives seconds, sometimes
@@ -188,6 +205,13 @@ async function finishLead({ sessionId, sock, jid, contactKey, text, rememberSent
     if (!entry || entry.stage !== 'greeted') return;
     if (entry.pausedUntil && entry.pausedUntil > Date.now()) return;
 
+    // Without a phone number this is a question or an insult, not the data we
+    // asked for. Stay silent and leave the contact for a human.
+    if (!hasPhone(text)) {
+        console.log(`[${sessionId}] [autoreply] no phone in the reply from ${jid.split('@')[0]} - leaving it to a human`);
+        return;
+    }
+
     state[contactKey] = { ...entry, stage: 'done', at: Date.now(), leadText: text };
     saveState();
     const phone = jid.split('@')[0];
@@ -237,6 +261,11 @@ async function handleOne(sessionId, sock, msg, rememberSent, wasSentByGateway) {
 
     const text = extractText(msg.message);
     if (!text) return; // photos, voice notes, stickers: leave them to a human
+
+    if (isAbusive(text)) {
+        console.log(`[${sessionId}] [autoreply] abusive message from ${jid.split('@')[0]} - staying silent`);
+        return;
+    }
 
     const paused = state[contactKey];
     if (paused && paused.pausedUntil && paused.pausedUntil > now) return;
