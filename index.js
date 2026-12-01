@@ -31,6 +31,7 @@ const API_KEY = process.env.API_KEY || 'change-this-shared-secret'; // master ke
 const AUTH_DIR = path.join(__dirname, '.baileys_auth');
 
 const autoreply = require('./autoreply');
+const { nextRetryDelay } = require('./reconnect');
 
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'silent' });
 
@@ -163,6 +164,11 @@ const sessions = new Map();
 
 // Sessions that need a human to scan; the watchdog leaves them alone.
 const noAutoStart = new Set();
+
+// Closes in a row since each session last opened, and sessions waiting out a
+// retry delay (the watchdog must not cut that wait short).
+const failuresInARow = new Map();
+const retryPending = new Set();
 
 // ---------------------------------------------------------------------------
 // Self-service provisioning
@@ -372,6 +378,7 @@ async function startSession(sessionId, startedByHuman) {
             s.needsQr = false;
             s.number = sock.user && sock.user.id ? sock.user.id.split(':')[0].split('@')[0] : null;
             noAutoStart.delete(sessionId);
+            failuresInARow.delete(sessionId);
             console.log(`[${sessionId}] connected as ${s.number}`);
         }
 
@@ -398,9 +405,23 @@ async function startSession(sessionId, startedByHuman) {
                 return;
             }
 
-            console.log(`[${sessionId}] connection closed (code ${code}) - reconnecting`);
             sessions.delete(sessionId);
+            const failures = (failuresInARow.get(sessionId) || 0) + 1;
+            failuresInARow.set(sessionId, failures);
+            // 405 is usually WhatsApp refusing an outdated version: fetch it again next try.
+            if (code === 405) waVersion = null;
+
+            const delay = nextRetryDelay(failures, code);
+            if (delay === null) {
+                console.log(`[${sessionId}] WhatsApp refused ${failures} times in a row (code ${code}) - `
+                    + 'stopped retrying; press اتصال / QR to try again');
+                noAutoStart.add(sessionId);
+                return;
+            }
+            console.log(`[${sessionId}] connection closed (code ${code}) - reconnecting in ${delay / 1000}s`);
+            retryPending.add(sessionId);
             setTimeout(() => {
+                retryPending.delete(sessionId);
                 startSession(sessionId, s.startedByHuman).catch((err) => {
                     console.error(`[${sessionId}] reconnect failed:`, err.message);
                 });
@@ -415,6 +436,7 @@ async function startSession(sessionId, startedByHuman) {
 app.post('/sessions/:id/start', requireApiKey, requireSessionAccess, async (req, res) => {
     const sessionId = req.params.id;
     noAutoStart.delete(sessionId);
+    failuresInARow.delete(sessionId);   // a human pressing start gets a fresh set of tries
     try {
         const s = await startSession(sessionId, true);
         res.json({ ok: true, status: s.status });
@@ -731,7 +753,7 @@ function startWatchdog() {
     const INTERVAL_MS = 45000;
     setInterval(async () => {
         for (const id of savedSessionIds()) {
-            if (noAutoStart.has(id)) continue;
+            if (noAutoStart.has(id) || retryPending.has(id)) continue;
             const s = sessions.get(id);
             if (s && s.status !== 'disconnected') continue;
             console.log(`[watchdog] ${id} is ${s ? s.status : 'not running'} - starting it`);

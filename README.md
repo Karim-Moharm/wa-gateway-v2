@@ -33,7 +33,7 @@ protect the number, and they are unchanged.
 ```bash
 npm install
 cp .env.example .env      # set API_KEY
-node index.js             # or: pm2 start index.js --name wa-gateway-v2
+node index.js             # or: pm2 start index.js --name wa-gateway-v2 --max-memory-restart 1G
 ```
 
 Runs on port 3002 by default, so it can run **alongside** v1 on 3001 while you
