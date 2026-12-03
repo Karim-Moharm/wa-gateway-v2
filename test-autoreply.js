@@ -102,6 +102,15 @@ async function main() {
     await sleep(Number(process.env.AUTOREPLY_ANSWER_WINDOW_SECONDS) * 1000 + 3000);
     assert.strictEqual(closings(), 1, 'a reply with no phone number must not close the flow');
 
+    // A LID chat (Baileys 7) is tracked by the phone number it carries, not the hidden id.
+    const fromLid = inbound('السلام عليكم');
+    fromLid.key.remoteJid = '123456789012345@lid';
+    fromLid.key.remoteJidAlt = '201777777777@s.whatsapp.net';
+    await deliver(fromLid);
+    assert.strictEqual(greetings(), 3, 'a LID contact is greeted');
+    const keys = Object.keys(JSON.parse(fs.readFileSync(STATE, 'utf8')));
+    assert.ok(keys.includes('leads|201777777777@s.whatsapp.net'), `LID contact keyed by phone, got ${keys}`);
+
     console.log('autoreply: all checks passed');
 }
 

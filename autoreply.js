@@ -203,7 +203,7 @@ function collectAnswer(opts) {
     collecting.set(opts.contactKey, slot);
 }
 
-async function finishLead({ sessionId, sock, jid, contactKey, text, rememberSent }) {
+async function finishLead({ sessionId, sock, jid, who, contactKey, text, rememberSent }) {
     const entry = state[contactKey];
     // A human may have replied while we were collecting; they own the thread now.
     if (!entry || entry.stage !== 'greeted') return;
@@ -212,13 +212,13 @@ async function finishLead({ sessionId, sock, jid, contactKey, text, rememberSent
     // Without a phone number this is a question or an insult, not the data we
     // asked for. Stay silent and leave the contact for a human.
     if (!hasPhone(text)) {
-        console.log(`[${sessionId}] [autoreply] no phone in the reply from ${jid.split('@')[0]} - leaving it to a human`);
+        console.log(`[${sessionId}] [autoreply] no phone in the reply from ${who.split('@')[0]} - leaving it to a human`);
         return;
     }
 
     state[contactKey] = { ...entry, stage: 'done', at: Date.now(), leadText: text };
     saveState();
-    const phone = jid.split('@')[0];
+    const phone = (who || jid).split('@')[0];
     await reply(sessionId, sock, jid, CLOSING, rememberSent);
     console.log(`[${sessionId}] [autoreply] lead collected from ${phone}`);
     await notifyLead(sessionId, sock, phone, text, rememberSent);
@@ -246,7 +246,9 @@ async function handleOne(sessionId, sock, msg, rememberSent, wasSentByGateway) {
     if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return;
     if (msg.message.protocolMessage || msg.message.reactionMessage) return;
 
-    const contactKey = `${sessionId}|${jid}`;
+    // A LID chat (Baileys 7) hides the number; the phone-number JID rides along in remoteJidAlt.
+    const who = (jid.endsWith('@lid') && key.remoteJidAlt) || jid;
+    const contactKey = `${sessionId}|${who}`;
     const now = Date.now();
 
     // A message from the linked phone that the gateway did not send means a
@@ -257,7 +259,7 @@ async function handleOne(sessionId, sock, msg, rememberSent, wasSentByGateway) {
             if (entry || extractText(msg.message)) {
                 state[contactKey] = { ...(entry || { stage: 'done', at: now }), pausedUntil: now + HUMAN_PAUSE_MS };
                 saveState();
-                console.log(`[${sessionId}] [autoreply] human replied to ${jid.split('@')[0]} - pausing ${HUMAN_PAUSE_MS / 3600000}h`);
+                console.log(`[${sessionId}] [autoreply] human replied to ${who.split('@')[0]} - pausing ${HUMAN_PAUSE_MS / 3600000}h`);
             }
         }
         return;
@@ -267,7 +269,7 @@ async function handleOne(sessionId, sock, msg, rememberSent, wasSentByGateway) {
     if (!text) return; // photos, voice notes, stickers: leave them to a human
 
     if (isAbusive(text)) {
-        console.log(`[${sessionId}] [autoreply] abusive message from ${jid.split('@')[0]} - staying silent`);
+        console.log(`[${sessionId}] [autoreply] abusive message from ${who.split('@')[0]} - staying silent`);
         return;
     }
 
@@ -287,7 +289,7 @@ async function handleOne(sessionId, sock, msg, rememberSent, wasSentByGateway) {
         state[contactKey] = { stage: 'greeted', at: now, greetedAt: now, firstText: text };
         saveState();
         await reply(sessionId, sock, jid, GREETING, rememberSent);
-        console.log(`[${sessionId}] [autoreply] greeted ${jid.split('@')[0]}`);
+        console.log(`[${sessionId}] [autoreply] greeted ${who.split('@')[0]}`);
         return;
     }
 
@@ -295,7 +297,7 @@ async function handleOne(sessionId, sock, msg, rememberSent, wasSentByGateway) {
         // Whatever they sent before the greeting reached them belongs to their
         // opening burst, not to their answer.
         if (entry.greetedAt && sentAtOf(msg, now) < entry.greetedAt) return;
-        collectAnswer({ sessionId, sock, jid, contactKey, text, rememberSent });
+        collectAnswer({ sessionId, sock, jid, who, contactKey, text, rememberSent });
         return;
     }
 
